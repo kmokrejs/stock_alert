@@ -1,0 +1,192 @@
+# Long-term stock tracker configuration.
+# Horizon: months to years. All windows are in trading days unless noted.
+
+benchmark: SPY
+
+# Your personal list: shown in the app, used for the journal and reports.
+watchlist:
+  # Broad market and regions
+  - SPY
+  - QQQ
+  - IWM
+  - EFA
+  # Sector ETFs
+  - XLF
+  - XLV
+  - XLE
+  - XLU
+  - XLP
+  - XLB
+  - XLRE
+  - XLC
+  - SMH
+  - IBB
+  - ARKK
+  # Tech and communication
+  - AAPL
+  - MSFT
+  - CRCL
+  - OKLO
+  - CRWV
+  - NBIS
+  - PLTR
+  - NVDA
+  - AMD
+  - GOOGL
+  - META
+  - AMZN
+  - SHOP
+  - NET
+  - ZS
+  - PYPL
+  - COIN
+  # Financials
+  - JPM
+  - GS
+  - BAC
+  - SCHW
+  # Healthcare
+  - JNJ
+  - PFE
+  - UNH
+  - LLY
+  - MRK
+  - BMY
+  - ABBV
+  - TMO
+  # Consumer
+  - DIS
+  - HD
+  - COST
+  - TGT
+  - WMT
+  - ULTA
+  - MCD
+  - EXPE
+  - DAL
+  - ZIM
+  # Industrials, defense, energy, materials
+  - DE
+  - GE
+  - NOC
+  - RTX
+  - LMT
+  - XOM
+  - CVX
+  - FCX
+
+# Sector ETF each stock is compared with (relative strength vs its own sector).
+# ETFs on the watchlist have no entry and are compared with SPY only.
+sectors:
+  AAPL: XLK
+  MSFT: XLK
+  SHOP: XLK
+  NET: XLK
+  ZS: XLK
+  NVDA: SMH
+  AMD: SMH
+  GOOGL: XLC
+  META: XLC
+  DIS: XLC
+  AMZN: XLY
+  HD: XLY
+  ULTA: XLY
+  MCD: XLY
+  EXPE: XLY
+  JPM: XLF
+  GS: XLF
+  BAC: XLF
+  SCHW: XLF
+  PYPL: XLF
+  JNJ: XLV
+  PFE: XLV
+  UNH: XLV
+  LLY: XLV
+  MRK: XLV
+  BMY: XLV
+  ABBV: XLV
+  TMO: XLV
+  COST: XLP
+  TGT: XLP
+  WMT: XLP
+  DAL: XLI
+  DE: XLI
+  GE: XLI
+  NOC: XLI
+  RTX: XLI
+  LMT: XLI
+  XOM: XLE
+  CVX: XLE
+  FCX: XLB
+
+# Market risk gauges shown on the Today page (not traded).
+risk:
+  vix: "^VIX"
+  credit: [HYG, IEF]   # high-yield bonds vs 7-10y Treasuries; a falling ratio means credit stress
+
+# Rule-based set used for the backtest, so results are not flattered by
+# hand-picking stocks that we already know did well.
+test_universe:
+  - SPY
+  - QQQ
+  - IWM
+  - EFA
+  - XLK
+  - XLF
+  - XLV
+  - XLE
+  - XLI
+  - XLY
+  - XLP
+  - XLU
+  - XLB
+  - XLRE
+  - XLC
+
+indicators:
+  sma_fast: 50
+  sma_slow: 200
+  ema_slow: 200
+  slope_lookback: 20        # SMA200 rising/falling over this many days
+  sma_months: 10            # 10-month SMA on month-end closes
+  weekly_rsi: 14
+  vol_window: 252
+  max_dd_window: 756        # ~3 years
+
+signals:
+  # Entry signals recorded in the journal and shown in the app. E4 (relative strength)
+  # is still backtested for comparison but was the weakest, so it is not featured;
+  # momentum is shown as a rank column instead.
+  featured_entries: [E1, E2, E3, E5]
+  pullback_rsi: 40          # E3: weekly RSI below this while in an uptrend
+  pullback_near_sma_pct: 5  # E3: or price within this % above a rising SMA200
+  pullback_cooldown: 63     # E3: ignore repeats within ~3 months
+  rs_top_fraction: 0.3333   # E4: top third by 12-1 month momentum
+  near_high_pct: 5          # E5: within this % of the 52-week high while in an uptrend
+  near_high_cooldown: 63    # E5: ignore repeats within ~3 months
+  state_confirm_days: 10    # a new trend state must hold this many days before it counts
+  drawdown_limit_pct: 25    # Exit warning: drawdown from 52-week high (or from the high since entry for holdings)
+
+backtest:
+  start: "2000-01-01"
+  in_sample_end: "2017-12-31"
+  cost_per_side_pct: 0.1
+  horizons:                 # trading days -> label
+    63: 3m
+    126: 6m
+    252: 12m
+    504: 24m
+
+journal:
+  start: "2024-01-01"       # signals from this date on are recorded in data/signals.csv
+  outcome_horizons:
+    21: 1m
+    63: 3m
+    126: 6m
+    252: 12m
+
+app:
+  chart_years: 10           # weekly price history sent to the app
+  fetch_earnings: true
+  fetch_fundamentals: true  # P/E, dividend yield (refreshed weekly; Yahoo data can have gaps)
+  fundamentals_max_age_days: 7

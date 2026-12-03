@@ -1,0 +1,19 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.DS_Store
+*.tmp
+
+# downloaded prices and generated app data
+data/cache/
+data/overview.json
+data/series/
+
+# your holdings are personal: keep them off GitHub. The journal and reports include
+# holdings (exit warnings, entry prices), so they stay local too; refresh rebuilds them.
+data/holdings.csv
+data/signals.csv
+data/reports/
+
+# local preview build with embedded data
+app/preview.local.html

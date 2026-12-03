@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- Development preview: runs stock-tracker.html in a normal browser with a fake desktop API.
+     Serve the project root (python -m http.server 8765) and open /app/dev-preview.html.
+     Reads real files from data/ over HTTP; Refresh and Save do nothing. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script>
+const fromRoot = (p) => "/" + p.split("/stock_analysis/").pop();
+const fakeProc = () => {
+  const h = {};
+  setTimeout(() => { h.data?.("PROGRESS indicators\nDONE preview\n"); h.exit?.(0, null); }, 300);
+  return { stdout: { on: (_, f) => (h.data = f) }, stderr: { on() {} }, on: (e, f) => (h[e] = f), kill: async () => {} };
+};
+window.claude = { use: async (name) => name !== "desktop" ? null : {
+  install: { state: async () => "installed" },
+  permissions: { state: async () => "granted", request: async () => ({ "full-access": "granted" }), manage: async () => {} },
+  window: { setOptions: async () => ({ applied: "now" }), getOptions: async () => ({ applied: {} }) },
+  app: { dock: { setIcon: async () => ({ written: false }) } },
+  os: { homedir: async () => "/Users/preview" },
+  fs: {
+    readFile: async (p) => { const r = await fetch(fromRoot(p)); if (!r.ok) throw new Error("ENOENT: " + p); return r.text(); },
+    exists: async () => true,
+    writeFile: async (p, d) => console.log("writeFile", p, d),
+  },
+  childProcess: { spawn: () => fakeProc() },
+  shell: { openPath: async () => {}, showItemInFolder: async () => {} },
+} };
+fetch("stock-tracker.html").then((r) => r.text()).then((html) => {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  document.title = doc.title;
+  [...doc.head.children, ...doc.body.children].forEach((el) => {
+    if (el.tagName === "SCRIPT" && el.type === "module") {
+      const s = document.createElement("script"); s.type = "module"; s.textContent = el.textContent; document.body.appendChild(s);
+    } else if (el.tagName !== "TITLE") document.body.appendChild(document.importNode(el, true));
+  });
+});
+</script>
+<style>:root{color-scheme:light}body{margin:0;font:14px system-ui}</style>
