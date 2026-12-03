@@ -1,0 +1,1053 @@
+<title>Stock Tracker</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600&display=swap">
+<style>
+/* Layout: a quiet instrument panel. Sticky title bar with refresh, tab row, one working view below.
+   Trend state (up / transition / down) is the main visual signal; the accent is reserved for controls. */
+:root {
+  --bg: #f4f6f4;
+  --surface: #ffffff;
+  --sunk: #eaeeeb;
+  --ink: #17211d;
+  --muted: #5b6863;
+  --line: #d9e0dc;
+  --accent: #2c6a87;
+  --accent-ink: #ffffff;
+  --up: #1d7f54;
+  --up-bg: #e1f1e8;
+  --mid: #a26a12;
+  --mid-bg: #f7ecd8;
+  --down: #b83a33;
+  --down-bg: #f8e2df;
+  --c-close: #17211d;
+  --c-50: #2c6a87;
+  --c-200: #b83a33;
+  --c-ema: #8a5cc2;
+  --c-10m: #a26a12;
+  --font-ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-head: "IBM Plex Sans Condensed", "IBM Plex Sans", system-ui, sans-serif;
+  --font-num: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --r: 6px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1412; --surface: #151d1a; --sunk: #1b2521; --ink: #e4ebe7; --muted: #92a09a; --line: #26322d;
+    --accent: #6fb0cf; --accent-ink: #0e1412;
+    --up: #4cbf87; --up-bg: #15301f; --mid: #dcab4f; --mid-bg: #33280f; --down: #ec6b63; --down-bg: #3a1a18;
+    --c-close: #e4ebe7; --c-50: #6fb0cf; --c-200: #ec6b63; --c-ema: #b893e8; --c-10m: #dcab4f;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1412; --surface: #151d1a; --sunk: #1b2521; --ink: #e4ebe7; --muted: #92a09a; --line: #26322d;
+  --accent: #6fb0cf; --accent-ink: #0e1412;
+  --up: #4cbf87; --up-bg: #15301f; --mid: #dcab4f; --mid-bg: #33280f; --down: #ec6b63; --down-bg: #3a1a18;
+  --c-close: #e4ebe7; --c-50: #6fb0cf; --c-200: #ec6b63; --c-ema: #b893e8; --c-10m: #dcab4f;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.45 var(--font-ui); }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+button, input, select { font: inherit; color: inherit; }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: 13px; }
+
+.bar {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5;
+  background: var(--surface); border-bottom: 1px solid var(--line);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  app-region: drag;
+}
+.bar button, .bar a, .bar input, .bar select, .bar .tabs { app-region: no-drag; }
+/* In the desktop app the top 28px is the window's drag strip (it swallows clicks), so the
+   window buttons sit there alone and every control starts below it. */
+.desk .bar { padding-top: 28px; }
+.bar-top { display: flex; align-items: center; gap: 12px; min-height: 48px; flex-wrap: wrap; padding-block: 6px; }
+.brand { font: 600 17px/1 var(--font-head); letter-spacing: .01em; display: flex; align-items: center; gap: 8px; }
+.brand svg { width: 18px; height: 18px; }
+.asof { color: var(--muted); font-size: 12.5px; }
+.spacer { flex: 1; }
+.status { font-size: 12.5px; color: var(--muted); max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status.err { color: var(--down); }
+.tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; margin-bottom: -1px; }
+.tabs a {
+  padding: 8px 12px; text-decoration: none; color: var(--muted); font-weight: 500; white-space: nowrap;
+  border-bottom: 2px solid transparent;
+}
+.tabs a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--accent); }
+.tabs a:hover { color: var(--ink); }
+
+.btn {
+  border: 1px solid var(--line); background: var(--surface); padding: 6px 12px; border-radius: var(--r);
+  cursor: pointer; font-weight: 500; display: inline-flex; align-items: center; gap: 6px;
+}
+.btn:hover { background: var(--sunk); }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn:disabled { opacity: .55; cursor: default; }
+.btn.small { padding: 3px 9px; font-size: 12.5px; }
+.spin { width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+main {
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 48px; max-width: 1320px; margin: 0 auto; display: grid; gap: 20px;
+}
+h1, h2, h3 { font-family: var(--font-head); font-weight: 600; text-wrap: balance; margin: 0; }
+h1 { font-size: 22px; }
+h2 { font-size: 16px; letter-spacing: .01em; }
+h3 { font-size: 14px; }
+.sub { color: var(--muted); font-size: 13px; margin: 2px 0 0; max-width: 70ch; }
+.section { display: grid; gap: 10px; min-width: 0; }
+.section-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); min-width: 0; }
+.panel.pad { padding: 14px 16px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 20px; }
+.empty { color: var(--muted); padding: 18px 16px; }
+
+.pill { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.s-Uptrend { color: var(--up); background: var(--up-bg); }
+.s-Transition { color: var(--mid); background: var(--mid-bg); }
+.s-Downtrend { color: var(--down); background: var(--down-bg); }
+.s-none { color: var(--muted); background: var(--sunk); }
+.pos { color: var(--up); }
+.neg { color: var(--down); }
+.muted { color: var(--muted); }
+.code { font: 500 11.5px/1 var(--font-num); padding: 3px 5px; border-radius: 4px; background: var(--sunk); color: var(--ink); white-space: nowrap; }
+.code.exit { background: var(--down-bg); color: var(--down); }
+.code.entry { background: var(--up-bg); color: var(--up); }
+.held { font: 600 10.5px/1 var(--font-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--accent); border: 1px solid currentColor; border-radius: 3px; padding: 2px 4px; margin-left: 6px; }
+
+/* market strip */
+.market { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
+.market > div { padding: 12px 16px; border-right: 1px solid var(--line); display: grid; gap: 4px; min-width: 0; }
+.market > div:last-child { border-right: 0; }
+.label { font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+.big { font: 500 20px/1.2 var(--font-num); }
+.breadth { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--sunk); margin-top: 4px; }
+.breadth span { display: block; }
+
+/* tables */
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-size: 11.5px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); font-weight: 500; position: sticky; top: 0; background: var(--surface); }
+th.sortable { cursor: pointer; user-select: none; }
+th.sortable:hover { color: var(--ink); }
+th .arrow { font-size: 10px; }
+td.r, th.r { text-align: right; }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr.click { cursor: pointer; }
+tbody tr.click:hover { background: var(--sunk); }
+.tk { font: 600 13px/1 var(--font-num); }
+td.wrap { white-space: normal; min-width: 220px; }
+
+/* event list */
+.events { display: grid; container-type: inline-size; }
+@container (max-width: 560px) {
+  .ev { grid-template-columns: 92px 64px auto 1fr; row-gap: 2px; }
+  .ev .tail { grid-column: 4; justify-self: end; }
+  .ev .lbl { grid-row: 2; grid-column: 1 / -1; }
+}
+.ev { display: grid; grid-template-columns: 92px 64px auto 1fr auto; gap: 10px; align-items: center; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+.ev:last-child { border-bottom: 0; }
+.ev .lbl { min-width: 0; color: var(--muted); font-size: 13px; }
+@media (max-width: 640px) { .ev { grid-template-columns: 80px 56px auto; } .ev .lbl, .ev .tail { grid-column: 1 / -1; } }
+
+/* toolbars */
+.toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.chip { border: 1px solid var(--line); background: var(--surface); padding: 3px 10px; border-radius: 999px; cursor: pointer; font-size: 12.5px; }
+.chip[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+input[type="search"], input[type="text"], input[type="date"], input[type="number"], select {
+  border: 1px solid var(--line); background: var(--surface); border-radius: var(--r); padding: 5px 9px; min-width: 0;
+}
+
+/* ticker detail */
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); overflow: hidden; }
+.stats > div { padding: 10px 14px; display: grid; gap: 2px; align-content: start; box-shadow: 1px 1px 0 var(--line); }
+.chart svg { display: block; width: 100%; height: auto; }
+.chart text { fill: var(--muted); font: 11px var(--font-num); }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); padding: 10px 16px 0; }
+.legend i { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 5px; }
+
+/* info buttons and popover */
+.info {
+  display: inline-grid; place-items: center; width: 16px; height: 16px; padding: 0; margin-left: 4px;
+  border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--muted);
+  font: italic 600 10.5px/1 Georgia, "Times New Roman", serif; cursor: pointer; vertical-align: 1px;
+  text-transform: none; letter-spacing: 0;
+}
+.info:hover, .info[aria-expanded="true"] { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+#pop {
+  position: absolute; z-index: 20; width: min(340px, calc(100vw - 32px)); padding: 12px 14px;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .16); display: grid; gap: 6px; font-size: 13px; line-height: 1.5;
+  text-transform: none; letter-spacing: 0; font-weight: 400; white-space: normal;
+}
+#pop h3 { font-size: 14px; }
+#pop p { margin: 0; }
+#pop .read { color: var(--muted); }
+#pop .bt { border-top: 1px solid var(--line); padding-top: 6px; color: var(--muted); font-size: 12.5px; }
+
+/* guide */
+.guide { display: grid; gap: 12px; }
+.gitem { display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 6px 20px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.gitem:last-child { border-bottom: 0; }
+.gitem h3 { font-size: 14px; }
+.gitem p { margin: 0; max-width: 72ch; }
+.gitem .read { color: var(--muted); }
+@media (max-width: 640px) { .gitem { grid-template-columns: 1fr; } }
+.range { display: inline-block; width: 56px; height: 6px; border-radius: 3px; background: var(--sunk); position: relative; vertical-align: middle; margin-right: 6px; }
+.range i { position: absolute; top: -2px; width: 4px; height: 10px; border-radius: 2px; background: var(--ink); transform: translateX(-2px); }
+
+/* splash / notices */
+.notice { max-width: 560px; margin: 8vh auto; display: grid; gap: 14px; padding: 24px; }
+.notice p { margin: 0; color: var(--muted); }
+.errbox { font: 12px/1.5 var(--font-num); white-space: pre-wrap; background: var(--sunk); padding: 10px 12px; border-radius: var(--r); max-height: 240px; overflow: auto; }
+</style>
+
+<div class="bar">
+  <div class="bar-top">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 18 L8 12 L12 14 L20 5" stroke="var(--up)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 19 C8 17 13 13 21 9" stroke="var(--muted)" stroke-width="1.6" stroke-dasharray="2 2.5" stroke-linecap="round"/></svg>
+      Stock Tracker
+    </div>
+    <span class="asof" id="asof"></span>
+    <span class="spacer"></span>
+    <span class="status" id="status" role="status"></span>
+    <button class="btn" id="refresh" hidden>Refresh</button>
+  </div>
+  <nav class="tabs" id="tabs" hidden>
+    <a href="#today">Today</a>
+    <a href="#week">Weekly report</a>
+    <a href="#overview">Overview</a>
+    <a href="#journal">Journal</a>
+    <a href="#holdings">Holdings</a>
+    <a href="#backtest">Backtest</a>
+    <a href="#guide">Guide</a>
+    <a href="#setup">Setup</a>
+  </nav>
+</div>
+<div id="pop" role="dialog" aria-labelledby="pop-title" hidden></div>
+<main id="view">
+  <div class="panel notice">
+    <h1>Stock Tracker</h1>
+    <p>Loading…</p>
+  </div>
+</main>
+
+<script type="module">
+const $ = (s, el = document) => el.querySelector(s);
+const view = $("#view");
+const statusEl = $("#status");
+const refreshBtn = $("#refresh");
+const DEFAULT_ROOT = "~/Desktop/kmokrejs/stock_analysis";
+const STATE_ORDER = { Uptrend: 0, Transition: 1, Downtrend: 2 };
+const S = { desktop: null, root: null, ov: null, busy: false, sort: { key: "state", dir: 1 }, filter: "all", q: "",
+            jFilter: "all", jQ: "", jLimit: 200, range: 5, series: {}, weekly: {}, btPeriod: "all", holdDraft: null };
+
+// ---------------------------------------------------------------- guide text
+// what: what it measures. read: how to read it. Signals get backtest numbers added at runtime.
+const GUIDE = {
+  state: { group: "Trend", title: "Trend state",
+    what: "Uptrend: the price is above a rising 200-day average and the 50-day average is above the 200-day. Downtrend: the price is below a falling 200-day average. Transition: anything in between.",
+    read: "The main column. Uptrend means the long-term trend is intact; Transition usually means a pullback or a trend that is turning. A new state only counts after it has held for 10 trading days, so it doesn't flip back and forth." },
+  pct_sma200: { group: "Trend", title: "vs 200-day average",
+    what: "How far the price is above or below its average over the last 200 trading days (about 10 months).",
+    read: "+5% to +15% is a typical healthy uptrend. Far above (+30% or more) means the price has run well ahead of its trend. Below 0 means it's under its long-term trend. Compare with Stretch, which accounts for how much the ticker usually moves." },
+  pct_ema200: { group: "Trend", title: "vs 200-day EMA",
+    what: "Like the 200-day average, but recent days count more (exponential average), so it reacts a bit faster.",
+    read: "Usually close to the 200-day figure. When the two disagree, the trend is changing." },
+  sma200_slope: { group: "Trend", title: "200-day slope",
+    what: "How much the 200-day average itself moved over the last 20 trading days.",
+    read: "Positive means the long-term trend is rising. A flat or falling average matters more than one day's price; it's part of the trend state." },
+  golden: { group: "Trend", title: "50-day vs 200-day",
+    what: "Whether the 50-day average is above or below the 200-day. The moment it crosses above is a golden cross (signal E2); crossing below is a death cross (warning X2).",
+    read: "50 above 200 means the medium-term trend agrees with the long-term one. It's slow: in fast crashes it turns late." },
+  sma10m: { group: "Trend", title: "10-month line",
+    what: "The average of the last 10 month-end closing prices. Checked once a month: did the month close above or below it?",
+    read: "The most useful line in the backtest. A month closing below it (warning X1) was the exit rule that cut the worst drop from −54% to −19% on the test ETFs, at the cost of some return in fast recoveries." },
+  stretch: { group: "Trend", title: "Stretch",
+    what: "Distance from the 200-day average, measured in units of the ticker's own yearly volatility. It makes calm and volatile tickers comparable: +15% is a lot for a utilities ETF and little for NVDA.",
+    read: "Historically on these tickers: half the time between −0.1 and +0.5. Above +0.8 is stretched (top 10% of history); above +1.0 is rare (top 3%). Below −0.4 is deeply under the trend (bottom 10%). Stretched doesn't mean it will fall, only that it's far from its trend." },
+  rsi_w: { group: "Trend", title: "Weekly RSI",
+    what: "Relative Strength Index on weekly closes, 0 to 100. It compares the size of recent up weeks with recent down weeks over 14 weeks.",
+    read: "Around 50 is neutral. Below 40 during an uptrend marks a pullback (signal E3). Above 70 means a strong, possibly stretched run. On its own it says little about months-to-years returns." },
+  mom_12_1: { group: "Momentum", title: "12-1 month momentum",
+    what: "The return over the last 12 months, leaving out the most recent month.",
+    read: "One of the best-documented effects in markets: what rose most over the past year tends to keep doing better for a while. The latest month is skipped because very recent moves tend to partly reverse." },
+  mom_rank: { group: "Momentum", title: "Momentum rank",
+    what: "Where the ticker ranks in your watchlist by 12-1 month momentum.",
+    read: "1 is the strongest. Useful to compare candidates; the rank changes as the watchlist changes." },
+  rs_12m: { group: "Momentum", title: "vs SPY, 12 months",
+    what: "The ticker's 12-month return minus the S&P 500 (SPY) return over the same 12 months. The 6-month version works the same way.",
+    read: "Positive means it beat the market. A stock in an uptrend that still trails SPY is rising with the market rather than leading it." },
+  rs_sector: { group: "Momentum", title: "vs sector, 12 months",
+    what: "The stock's 12-month return minus its sector ETF's (for example AAPL vs XLK, JPM vs XLF). The sector each stock is compared with is set in config.yaml. ETFs don't have one.",
+    read: "Separates 'the whole sector is weak' from 'this company is weak'. Below SPY but above its sector means the sector is the problem; below both means the company is." },
+  dd_52w: { group: "Risk", title: "From 52-week high",
+    what: "How far the price is below its highest close of the last 12 months.",
+    read: "0% to −10% is normal for most stocks. −20% or worse is a bear market for that ticker. Within 5% of the high while in an uptrend triggers signal E5: stocks near their highs have tended to keep doing well." },
+  dd_ath: { group: "Risk", title: "From all-time high",
+    what: "How far the price is below its highest close ever (dividends included).",
+    read: "Shows whether the ticker has recovered from past falls. Some never do." },
+  max_dd_3y: { group: "Risk", title: "Worst drop, 3 years",
+    what: "The largest fall from a peak to a low within the last 3 years.",
+    read: "What holding it has actually felt like. Expect drops at least this deep again." },
+  vol_1y: { group: "Risk", title: "Volatility",
+    what: "How much the price typically swings in a year (annualised standard deviation of daily returns).",
+    read: "SPY is around 15–20%; single stocks 25–40%; NET or SHOP 60% and more. Judge drawdowns against it: a −25% drop is normal for a 60% volatility stock and a crisis for a 15% one." },
+  pe: { group: "Valuation", title: "P/E",
+    what: "Price divided by the last 12 months of earnings per share. Forward P/E uses analysts' estimates for the next 12 months instead.",
+    read: "How many years of current profits the price pays for. Compare within an industry and with the stock's own history, not across industries: banks and tech normally sit at very different levels. Empty when earnings are negative." },
+  pe_pos: { group: "Valuation", title: "P/E in its own range",
+    what: "Where today's P/E sits between the lowest and highest P/E at its last ~4 fiscal year ends. 0% = at the bottom of that range, 100% = at the top.",
+    read: "A rough check of whether the stock is priced richer or cheaper than it has been recently. Rough because it uses year-end share counts and dividend-adjusted prices, and only 4 years. Yahoo's data has gaps." },
+  div_yield: { group: "Valuation", title: "Dividend yield",
+    what: "Yearly dividends as a percentage of the current price.",
+    read: "Part of the long-term return; all returns in this app already include dividends. A very high yield can mean the price has fallen because the dividend is at risk." },
+  earnings: { group: "Valuation", title: "Next earnings",
+    what: "The next scheduled quarterly earnings report, from Yahoo.",
+    read: "The biggest single-day moves usually happen here. Not a reason to act, just good to know." },
+  breadth: { group: "Market", title: "Watchlist trend",
+    what: "How many tickers on your watchlist are in each trend state.",
+    read: "When most are in an uptrend, the market is broadly healthy. A falling count while SPY is still rising means fewer stocks are carrying the market." },
+  vix: { group: "Market", title: "VIX",
+    what: "The market's expected volatility for the next 30 days, from S&P 500 option prices. Often called the fear gauge.",
+    read: "Under 15 calm, 15–20 normal, 20–30 elevated, above 30 stressed. The percentile says how today's level compares with the last year. Spikes usually come with sell-offs." },
+  credit: { group: "Market", title: "Credit",
+    what: "High-yield (junk) bonds compared with 7–10 year Treasuries (HYG vs IEF). When lenders get nervous, junk bonds fall relative to Treasuries.",
+    read: "OK when the ratio is above its 200-day average. Credit stress has often appeared before stock market trouble." },
+  E1: { group: "Entry signals", title: "E1 · Trend start", signal: true,
+    what: "A month closed above its 10-month average after the previous month closed below it.",
+    read: "The classic trend-following entry. Paired with exit X1." },
+  E2: { group: "Entry signals", title: "E2 · Golden cross", signal: true,
+    what: "The 50-day average crossed above the 200-day.",
+    read: "Slower than E1. Paired with exit X2 (death cross)." },
+  E3: { group: "Entry signals", title: "E3 · Pullback in an uptrend", signal: true,
+    what: "In an uptrend, the weekly RSI dropped below 40 or the price came within 5% of a rising 200-day average.",
+    read: "Buying a dip inside a healthy trend. Not repeated within 3 months. Paired with exit X1." },
+  E5: { group: "Entry signals", title: "E5 · Near the 52-week high", signal: true,
+    what: "In an uptrend and within 5% of the highest close of the last 12 months.",
+    read: "Strength tends to continue. Not repeated within 3 months. Paired with exit X1." },
+  X1: { group: "Exit warnings", title: "X1 · Month closed below the 10-month line",
+    what: "For something you hold: a month closed below its 10-month average after closing above it.",
+    read: "The exit rule with the best risk results in the backtest. It gets whipsawed in quick V-shaped recoveries (2020, 2025)." },
+  X2: { group: "Exit warnings", title: "X2 · Death cross",
+    what: "For something you hold: the 50-day average crossed below the 200-day.",
+    read: "Slower than X1. In the 2020 crash it came too late to help." },
+  X3: { group: "Exit warnings", title: "X3 · Drawdown limit",
+    what: "For something you hold: the price fell 25% (set in config.yaml) from its highest point since you bought it, counting the price you paid.",
+    read: "A plain stop on how much of a gain or of your money you give back. It warns once, and again only after the price recovers to half that drop." },
+};
+
+function btLine(code) {
+  const bt = S.ov?.backtest; if (!bt) return "";
+  const p = bt.portfolio.find((r) => r.strategy === code && r.period === "all");
+  const bh = bt.portfolio.find((r) => r.strategy === "BH" && r.period === "all");
+  const es = bt.event_study.find((r) => r.signal === code && r.period === "all");
+  if (!p || !bh) return "";
+  const s = (v, d = 1) => (v > 0 ? "+" : "") + v.toFixed(d).replace("-", "−");
+  return `Backtest since ${bt.data_start.slice(0, 4)} on ${bt.universe.length} ETFs: ${s(p.cagr)}% a year with a worst drop of ${s(p.max_dd, 0)}% `
+    + `(buy and hold: ${s(bh.cagr)}%, ${s(bh.max_dd, 0)}%).` + (es ? ` 12 months after a signal: ${s(es.vs_spy_12m)} points vs SPY on average.` : "");
+}
+const info = (key) => GUIDE[key] ? `<button type="button" class="info" data-info="${key}" aria-label="About ${esc(GUIDE[key].title)}" aria-expanded="false">i</button>` : "";
+
+const pop = document.getElementById("pop");
+let popFor = null;
+function closePop() { if (popFor) popFor.setAttribute("aria-expanded", "false"); popFor = null; pop.hidden = true; }
+function openPop(btn) {
+  const g = GUIDE[btn.dataset.info];
+  if (!g) return;
+  if (popFor === btn) return closePop();
+  closePop();
+  const bt = g.signal ? btLine(btn.dataset.info) : "";
+  pop.innerHTML = `<h3 id="pop-title">${esc(g.title)}</h3><p>${esc(g.what)}</p><p class="read">${esc(g.read)}</p>${bt ? `<p class="bt">${esc(bt)}</p>` : ""}
+    <p class="bt"><a href="#guide">All explanations in the Guide</a></p>`;
+  pop.hidden = false;
+  const r = btn.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  let left = Math.min(Math.max(16, r.left + r.width / 2 - w / 2), innerWidth - w - 16);
+  let top = r.bottom + 8; if (top + h > innerHeight - 8 && r.top - h - 8 > 0) top = r.top - h - 8;
+  pop.style.left = `${left + scrollX}px`; pop.style.top = `${top + scrollY}px`;
+  btn.setAttribute("aria-expanded", "true"); popFor = btn;
+}
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest(".info");
+  if (btn) { e.preventDefault(); e.stopPropagation(); openPop(btn); return; }
+  if (!e.target.closest("#pop")) closePop();
+}, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && popFor) { const b = popFor; closePop(); b.focus(); } });
+window.addEventListener("hashchange", closePop);
+
+// ---------------------------------------------------------------- helpers
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const isNum = (v) => typeof v === "number" && isFinite(v);
+function fmt(v, d = 1, sign = false, unit = "") {
+  if (!isNum(v)) return '<span class="muted">–</span>';
+  const s = (sign && v > 0 ? "+" : "") + v.toFixed(d) + unit;
+  return `<span class="num">${s.replace("-", "−")}</span>`;
+}
+const pct = (v, d = 1) => {
+  if (!isNum(v)) return '<span class="muted">–</span>';
+  return `<span class="num ${v > 0 ? "pos" : v < 0 ? "neg" : ""}">${(v > 0 ? "+" : "") + v.toFixed(d).replace("-", "−")}%</span>`;
+};
+const pill = (s) => `<span class="pill s-${STATE_ORDER[s] !== undefined ? s : "none"}">${esc(s || "No data")}</span>`;
+const codeTag = (e) => `<span class="code ${e.kind === "exit" ? "exit" : e.kind === "entry" ? "entry" : ""}">${esc(e.kind === "state" ? "State" : e.code)}</span>`;
+const dateFmt = (d) => d ? new Date(d + "T12:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
+const tickerLink = (t) => `<a class="tk" href="#t-${encodeURIComponent(t)}">${esc(t)}</a>`;
+function setStatus(msg, err = false) { statusEl.textContent = msg || ""; statusEl.classList.toggle("err", err); statusEl.title = msg || ""; }
+function store(k, v) { try { localStorage.setItem(k, v); } catch {} }
+function load(k) { try { return localStorage.getItem(k); } catch { return null; } }
+
+/** Most recent US session that has closed (16:15 New York), as YYYY-MM-DD. Holidays are not known. */
+function lastUsClose(now = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23", weekday: "short" })
+    .formatToParts(now).map((x) => [x.type, x.value]));
+  let d = new Date(Date.UTC(+p.year, +p.month - 1, +p.day));
+  const mins = +p.hour * 60 + +p.minute;
+  if (mins < 16 * 60 + 15) d.setUTCDate(d.getUTCDate() - 1);
+  while ([0, 6].includes(d.getUTCDay())) d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+// ---------------------------------------------------------------- desktop plumbing
+async function expandRoot(path) {
+  if (path.startsWith("~/")) return (await S.desktop.os.homedir()) + path.slice(1);
+  return path;
+}
+async function readJson(rel) {
+  const txt = await S.desktop.fs.readFile(`${S.root}/${rel}`, "utf8");
+  return JSON.parse(txt);
+}
+async function loadOverview() {
+  try {
+    S.ov = await readJson("data/overview.json");
+    S.series = {}; S.weekly = {};
+    $("#asof").textContent = `Prices as of ${dateFmt(S.ov.as_of)}`;
+    return true;
+  } catch (e) {
+    if (String(e.message).startsWith("ENOENT")) return false;
+    throw e;
+  }
+}
+/** Stale once a US session has closed after the data was generated. */
+function isStale() {
+  return !S.ov || S.ov.last_us_close < lastUsClose();
+}
+
+function runPython(args, onLine) {
+  return new Promise((resolve) => {
+    let out = "", err = "", settled = false;
+    const finish = (r) => { if (!settled) { settled = true; clearTimeout(timer); resolve(r); } };
+    const proc = S.desktop.childProcess.spawn(`${S.root}/.venv/bin/python`, ["-u", "run.py", ...args], { cwd: S.root });
+    // never leave the Refresh button stuck: give up after 5 minutes
+    const timer = setTimeout(() => { proc.kill().catch(() => {}); finish({ code: -1, out, err: err + "\nStopped after 5 minutes without finishing." }); }, 300e3);
+    const feed = (chunk) => { out += chunk; chunk.split("\n").filter(Boolean).forEach(onLine); };
+    proc.stdout.on("data", feed);
+    proc.stderr.on("data", (c) => { err += c; });
+    proc.on("error", (e) => finish({ code: -1, out, err: err + "\n" + e.message }));
+    proc.on("exit", (code) => finish({ code, out, err }));
+    proc.on("close", (code) => finish({ code, out, err }));
+  });
+}
+
+function describeProgress(line) {
+  if (line.startsWith("PROGRESS download")) return "Downloading prices " + line.split(" ").pop();
+  if (line.startsWith("Downloading")) return line;
+  if (line.startsWith("PROGRESS indicators")) return "Computing indicators";
+  if (line.startsWith("PROGRESS journal")) return "Updating the journal";
+  if (line.startsWith("PROGRESS earnings")) return "Checking earnings dates";
+  if (line.startsWith("PROGRESS backtest")) return "Running the backtest";
+  if (line.startsWith("PROGRESS start")) return "Starting";
+  return null;
+}
+
+async function refresh({ fetch = true } = {}) {
+  if (S.busy) return;
+  S.busy = true;
+  refreshBtn.disabled = true;
+  refreshBtn.innerHTML = '<span class="spin" aria-hidden="true"></span>Refreshing';
+  setStatus("Starting");
+  const res = await runPython(["refresh", ...(fetch ? [] : ["--no-fetch"])], (l) => { const m = describeProgress(l); if (m) setStatus(m); });
+  S.busy = false;
+  refreshBtn.disabled = false;
+  refreshBtn.textContent = "Refresh";
+  if (res.code !== 0) {
+    setStatus("Refresh failed: see Setup for details", true);
+    S.lastError = (res.err || res.out || "No output").trim().split("\n").slice(-25).join("\n");
+    render();
+    return false;
+  }
+  S.lastError = null;
+  const done = res.out.split("\n").find((l) => l.startsWith("DONE"));
+  await loadOverview();
+  const n = S.ov.new_since_last_refresh.length;
+  setStatus(`Updated ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${n ? n + " new event" + (n > 1 ? "s" : "") : "nothing new"}`);
+  if (done && S.ov.missing?.length) setStatus(`Updated · no data for ${S.ov.missing.join(", ")}`, true);
+  render();
+  return true;
+}
+
+function drawIcon() {
+  const c = document.createElement("canvas"); c.width = c.height = 256;
+  const g = c.getContext("2d");
+  g.fillStyle = "#132420"; g.beginPath(); g.roundRect(16, 16, 224, 224, 52); g.fill();
+  g.strokeStyle = "rgba(220,171,79,.9)"; g.lineWidth = 9; g.setLineDash([14, 14]); g.lineCap = "round";
+  g.beginPath(); g.moveTo(52, 186); g.bezierCurveTo(100, 172, 150, 140, 206, 96); g.stroke();
+  g.setLineDash([]); g.strokeStyle = "#4cbf87"; g.lineWidth = 16; g.lineJoin = "round";
+  g.beginPath(); g.moveTo(52, 168); g.lineTo(98, 120); g.lineTo(134, 142); g.lineTo(204, 66); g.stroke();
+  return c.toDataURL("image/png");
+}
+
+// ---------------------------------------------------------------- views
+const VIEWS = { today: viewToday, week: viewWeek, overview: viewOverview, journal: viewJournal, holdings: viewHoldings, backtest: viewBacktest, guide: viewGuide, setup: viewSetup };
+
+function route() {
+  const h = decodeURIComponent(location.hash.slice(1)) || "today";
+  return h.startsWith("t-") ? { name: "ticker", ticker: h.slice(2) } : { name: VIEWS[h] ? h : "today" };
+}
+
+function render() {
+  if (!S.ov) return;
+  const r = route();
+  const tab = r.name === "ticker" ? "overview" : r.name;
+  document.querySelectorAll("#tabs a").forEach((a) => {
+    if (a.getAttribute("href") === "#" + tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  });
+  const err = S.lastError && r.name !== "setup"
+    ? `<div class="panel pad" style="border-color:var(--down)"><strong class="neg">The last refresh failed.</strong> <span class="muted">Showing the previous data. Open <a href="#setup">Setup</a> to see the error.</span></div>` : "";
+  if (r.name === "ticker") viewTicker(r.ticker, err); else VIEWS[r.name](err);
+}
+
+function marketStrip(m) {
+  const b = m.breadth || {}; const tot = (b.Uptrend || 0) + (b.Transition || 0) + (b.Downtrend || 0) || 1;
+  const seg = (k, v) => `<span style="width:${(100 * (b[k] || 0) / tot).toFixed(1)}%;background:${v}"></span>`;
+  const vixCls = { Calm: "pos", Normal: "", Elevated: "neg", Stressed: "neg" }[m.vix_level] ?? "";
+  return `<div class="panel market">
+    <div><span class="label">Market (${esc(m.ticker)})${info("state")}</span><div>${pill(m.state)}</div></div>
+    <div><span class="label">${esc(m.ticker)} vs 200-day${info("pct_sma200")}</span><div>${pct(m.pct_sma200)}</div></div>
+    <div><span class="label">10-month line${info("sma10m")}</span><div class="${m.above_sma10m ? "pos" : "neg"}">${m.above_sma10m ? "Month closed above" : "Month closed below"}</div></div>
+    ${isNum(m.vix) ? `<div><span class="label">VIX${info("vix")}</span><div><span class="${vixCls}">${esc(m.vix_level)}</span> ${fmt(m.vix, 1)} <span class="muted num">higher than ${m.vix_pct_1y}% of the last year</span></div></div>` : ""}
+    ${m.credit_ok != null ? `<div><span class="label">Credit${info("credit")}</span><div><span class="${m.credit_ok ? "pos" : "neg"}">${m.credit_ok ? "OK" : "Stress"}</span> <span class="muted">3 months</span> ${pct(m.credit_3m)}</div></div>` : ""}
+    <div><span class="label">Watchlist trend${info("breadth")}</span>
+      <div class="num">${b.Uptrend || 0} up · ${b.Transition || 0} mixed · ${b.Downtrend || 0} down</div>
+      <div class="breadth" aria-hidden="true">${seg("Uptrend", "var(--up)")}${seg("Transition", "var(--mid)")}${seg("Downtrend", "var(--down)")}</div></div>
+  </div>`;
+}
+
+function eventRows(list, { outcome = false, empty = "Nothing here." } = {}) {
+  if (!list?.length) return `<div class="empty">${esc(empty)}</div>`;
+  return `<div class="events">${list.map((e) => `<div class="ev">
+    <span class="num muted">${esc(dateFmt(e.date))}</span>
+    <span>${tickerLink(e.ticker)}</span>
+    <span>${codeTag(e)}</span>
+    <span class="lbl">${esc(e.label)}</span>
+    <span class="tail">${outcome ? `${pct(e.ret_now)} <span class="muted">vs ${esc(S.ov.benchmark)}</span> ${pct(e.spy_now)}` : fmt(e.price, 2)}</span>
+  </div>`).join("")}</div>`;
+}
+
+function holdingCards(list) {
+  if (!list?.length) return `<div class="empty">No holdings yet. Add the tickers you own in <a href="#holdings">Holdings</a> to get exit warnings for them.</div>`;
+  return `<div class="tablewrap"><table><thead><tr><th>Ticker</th><th>State</th><th class="r">Return</th><th class="r">${esc(S.ov.benchmark)} same period</th><th class="r">From high</th><th>10-month line</th><th>Latest exit warning</th></tr></thead><tbody>
+    ${list.map((h) => { const w = h.exit_warnings?.[h.exit_warnings.length - 1]; return `<tr class="click" data-t="${esc(h.ticker)}">
+      <td>${tickerLink(h.ticker)}</td><td>${pill(h.state)}</td><td class="r">${pct(h.return_pct)}</td><td class="r">${pct(h.spy_return_pct)}</td>
+      <td class="r">${pct(h.dd_from_high_pct)}</td><td class="${h.above_sma10m ? "pos" : "neg"}">${h.above_sma10m ? "Above" : "Below"}</td>
+      <td>${w ? `${codeTag({ kind: "exit", code: w.code })} <span class="muted">${esc(dateFmt(w.date))}</span>` : '<span class="muted">None</span>'}</td></tr>`; }).join("")}
+  </tbody></table></div>`;
+}
+
+function viewToday(err) {
+  const ov = S.ov;
+  const since30 = new Date(Date.parse(ov.as_of) - 30 * 864e5).toISOString().slice(0, 10);
+  const recent = ov.journal.filter((e) => e.date >= since30);
+  const fresh = ov.new_since_last_refresh;
+  view.innerHTML = `${err}
+  <div class="section-head"><h1>Today</h1><span class="sub">Latest session: ${esc(dateFmt(ov.as_of))}</span></div>
+  ${marketStrip(ov.market)}
+  ${fresh.length ? `<section class="section"><div class="section-head"><h2>New since your last refresh</h2><span class="sub">${fresh.length} event${fresh.length > 1 ? "s" : ""}</span></div>
+    <div class="panel">${eventRows(fresh)}</div></section>` : ""}
+  <div class="grid2">
+    <section class="section"><div class="section-head"><h2>Latest session</h2><span class="sub">Signals and trend changes on ${esc(dateFmt(ov.as_of))}</span></div>
+      <div class="panel">${eventRows(ov.latest_daily.events, { empty: "No signals or trend changes in the latest session." })}</div></section>
+    <section class="section"><div class="section-head"><h2>Your holdings</h2></div>
+      <div class="panel">${holdingCards(ov.holdings)}</div></section>
+  </div>
+  <section class="section"><div class="section-head"><h2>Last 30 days</h2><span class="sub">${recent.length} events, newest first</span></div>
+    <div class="panel">${eventRows(recent, { empty: "No events in the last 30 days." })}</div></section>`;
+}
+
+async function viewWeek(err) {
+  const ov = S.ov;
+  const weeks = ov.reports.weekly;
+  const pick = S.weekPick && weeks.includes(S.weekPick) ? S.weekPick : weeks[0];
+  let rep = pick === ov.latest_weekly.week ? ov.latest_weekly : S.weekly[pick];
+  if (!rep) {
+    view.innerHTML = `<div class="empty">Loading ${esc(pick)}…</div>`;
+    try { rep = S.weekly[pick] = await readJson(`data/reports/weekly/${pick}.json`); }
+    catch (e) { view.innerHTML = `<div class="panel pad neg">Could not read the report for ${esc(pick)}: ${esc(e.message)}</div>`; return; }
+  }
+  const byState = { Uptrend: [], Transition: [], Downtrend: [] };
+  (rep.states || []).forEach((r) => (byState[r.state] || (byState[r.state] = [])).push(r));
+  const open = (rep.open_signals || []).filter((e) => e.kind === "entry").slice().sort((a, b) => b.date.localeCompare(a.date));
+  view.innerHTML = `${err}
+  <div class="section-head"><h1>Weekly report</h1>
+    <label class="sub" for="weekPick">Week</label>
+    <select id="weekPick">${weeks.map((w) => `<option ${w === pick ? "selected" : ""}>${esc(w)}</option>`).join("")}</select>
+    <span class="sub">${esc(dateFmt(rep.from))} to ${esc(dateFmt(rep.to))}</span></div>
+  ${marketStrip(rep.market)}
+  <div class="grid2">
+    <section class="section"><div class="section-head"><h2>This week's events</h2><span class="sub">${rep.events.length}</span></div>
+      <div class="panel">${eventRows(rep.events.slice().reverse(), { empty: "No signals or trend changes this week." })}</div></section>
+    <section class="section"><div class="section-head"><h2>Holdings</h2></div><div class="panel">${holdingCards(rep.holdings)}</div></section>
+  </div>
+  <section class="section"><div class="section-head"><h2>Trend state of the watchlist</h2></div>
+    <div class="grid2" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px">
+    ${["Uptrend", "Transition", "Downtrend"].map((s) => `<div class="panel pad"><div class="section-head">${pill(s)}<span class="sub">${byState[s].length}</span></div>
+      <p style="margin:8px 0 0;line-height:1.9">${byState[s].sort((a, b) => (b.pct_sma200 ?? -999) - (a.pct_sma200 ?? -999)).map((r) => `${tickerLink(r.ticker)} <span class="num muted">${isNum(r.pct_sma200) ? (r.pct_sma200 > 0 ? "+" : "") + r.pct_sma200.toFixed(0) + "%" : ""}</span>`).join(" &nbsp; ") || '<span class="muted">None</span>'}</p></div>`).join("")}
+    </div><p class="sub">The number after each ticker is its distance from the 200-day average.</p></section>
+  <section class="section"><div class="section-head"><h2>Entry signals from the last 12 months</h2><span class="sub">How each has done since, against ${esc(S.ov.benchmark)} over the same time</span></div>
+    <div class="panel">${eventRows(open, { outcome: true, empty: "No entry signals in the last 12 months." })}</div></section>`;
+  $("#weekPick").onchange = (e) => { S.weekPick = e.target.value; render(); };
+}
+
+const tenM = (r) => `<span class="${r.above_sma10m ? "pos" : "neg"}">${r.above_sma10m == null ? "–" : r.above_sma10m ? "Above" : "Below"}</span>`;
+const stretchCell = (v) => !isNum(v) ? '<span class="muted">–</span>'
+  : `<span class="num ${v > 0.8 ? "neg" : v < -0.4 ? "neg" : ""}">${(v > 0 ? "+" : "") + v.toFixed(2).replace("-", "−")}</span>`;
+const rangeCell = (r) => !isNum(r.pe_pos) ? '<span class="muted">–</span>'
+  : `<span class="range" title="P/E ${r.pe_hist_min} to ${r.pe_hist_max} over ${r.pe_hist_years} years"><i style="left:${r.pe_pos}%"></i></span><span class="num">${r.pe_pos}%</span>`;
+const lastSig = (r) => r.last_signal ? `${codeTag({ kind: "entry", code: r.last_signal.code })} <span class="muted num">${esc(r.last_signal.date)}</span>` : '<span class="muted">–</span>';
+// k: sort key, g: guide key, cell: renderer
+const COLS = {
+  base: [
+    { k: "ticker", t: "Ticker", cell: (r) => `${tickerLink(r.ticker)}${r.held ? '<span class="held">Held</span>' : ""}` },
+    { k: "state", t: "State", g: "state", cell: (r) => pill(r.state) },
+    { k: "close", t: "Price", r: 1, cell: (r) => fmt(r.close, 2) },
+    { k: "chg_1d", t: "1 day", r: 1, cell: (r) => pct(r.chg_1d) },
+  ],
+  Trend: [
+    { k: "pct_sma200", t: "vs 200-day", g: "pct_sma200", r: 1, cell: (r) => pct(r.pct_sma200) },
+    { k: "sma200_slope", t: "200-day slope", g: "sma200_slope", r: 1, cell: (r) => pct(r.sma200_slope) },
+    { k: "above_sma10m", t: "10-month line", g: "sma10m", cell: tenM },
+    { k: "stretch", t: "Stretch", g: "stretch", r: 1, cell: (r) => stretchCell(r.stretch) },
+    { k: "rsi_w", t: "Weekly RSI", g: "rsi_w", r: 1, cell: (r) => fmt(r.rsi_w, 0) },
+    { k: "last_signal", t: "Last signal", cell: lastSig },
+  ],
+  Momentum: [
+    { k: "mom_rank", t: "Rank", g: "mom_rank", r: 1, asc: true, cell: (r) => isNum(r.mom_rank) ? `<span class="num">${r.mom_rank}</span><span class="muted num"> / ${r.mom_rank_of}</span>` : "–" },
+    { k: "mom_12_1", t: "12-1 month", g: "mom_12_1", r: 1, cell: (r) => pct(r.mom_12_1, 0) },
+    { k: "rs_12m", t: "vs SPY 12m", g: "rs_12m", r: 1, cell: (r) => pct(r.rs_12m, 0) },
+    { k: "rs_sector_12m", t: "vs sector 12m", g: "rs_sector", r: 1, cell: (r) => r.sector ? `${pct(r.rs_sector_12m, 0)} <span class="muted num">${esc(r.sector)}</span>` : '<span class="muted">–</span>' },
+    { k: "dd_52w", t: "From 52w high", g: "dd_52w", r: 1, cell: (r) => pct(r.dd_52w, 0) },
+  ],
+  Risk: [
+    { k: "dd_52w", t: "From 52w high", g: "dd_52w", r: 1, cell: (r) => pct(r.dd_52w, 0) },
+    { k: "dd_ath", t: "From all-time high", g: "dd_ath", r: 1, cell: (r) => pct(r.dd_ath, 0) },
+    { k: "max_dd_3y", t: "Worst drop 3y", g: "max_dd_3y", r: 1, cell: (r) => pct(r.max_dd_3y, 0) },
+    { k: "vol_1y", t: "Volatility", g: "vol_1y", r: 1, cell: (r) => fmt(r.vol_1y, 0, false, "%") },
+    { k: "stretch", t: "Stretch", g: "stretch", r: 1, cell: (r) => stretchCell(r.stretch) },
+  ],
+  Valuation: [
+    { k: "pe", t: "P/E", g: "pe", r: 1, asc: true, cell: (r) => fmt(r.pe, 1) },
+    { k: "pe_fwd", t: "Forward P/E", g: "pe", r: 1, asc: true, cell: (r) => fmt(r.pe_fwd, 1) },
+    { k: "pe_pos", t: "P/E in own range", g: "pe_pos", r: 1, asc: true, cell: rangeCell },
+    { k: "div_yield", t: "Dividend yield", g: "div_yield", r: 1, cell: (r) => fmt(r.div_yield, 2, false, "%") },
+    { k: "earnings", t: "Next earnings", g: "earnings", cell: (r) => r.earnings ? `<span class="num">${esc(r.earnings)}</span>` : '<span class="muted">–</span>' },
+  ],
+};
+const allCols = () => [...COLS.base, ...COLS[S.cols]];
+S.cols = ["Trend", "Momentum", "Risk", "Valuation"].includes(load("cols")) ? load("cols") : "Trend";
+function sortVal(r, k) {
+  if (k === "state") return STATE_ORDER[r.state] ?? 9;
+  if (k === "last_signal") return r.last_signal?.date || "";
+  if (k === "above_sma10m") return r.above_sma10m ? 0 : 1;
+  return r[k] ?? null;
+}
+function viewOverview(err) {
+  const ov = S.ov;
+  let rows = ov.tickers.filter((r) => S.filter === "all" || (S.filter === "held" ? r.held : r.state === S.filter));
+  if (S.q) rows = rows.filter((r) => r.ticker.includes(S.q.toUpperCase()));
+  const { key, dir } = S.sort;
+  rows = rows.slice().sort((a, b) => {
+    const x = sortVal(a, key), y = sortVal(b, key);
+    if (x === null && y === null) return a.ticker.localeCompare(b.ticker);
+    if (x === null) return 1; if (y === null) return -1;
+    const c = typeof x === "string" ? x.localeCompare(y) : x - y;
+    return (c || (key === "state" ? (b.pct_sma200 ?? 0) - (a.pct_sma200 ?? 0) : a.ticker.localeCompare(b.ticker))) * (c ? dir : 1);
+  });
+  const counts = { all: ov.tickers.length, held: ov.tickers.filter((r) => r.held).length };
+  ["Uptrend", "Transition", "Downtrend"].forEach((s) => counts[s] = ov.tickers.filter((r) => r.state === s).length);
+  const chip = (f, label) => `<button class="chip" data-f="${f}" aria-pressed="${S.filter === f}">${label} <span class="num muted">${counts[f]}</span></button>`;
+  const cols = allCols();
+  view.innerHTML = `${err}
+  <div class="section-head"><h1>Overview</h1><span class="sub">${ov.tickers.length} tickers. Click a column to sort, a row to open the chart, <span class="info" aria-hidden="true">i</span> for what a column means.</span></div>
+  <div class="toolbar">${chip("all", "All")}${chip("Uptrend", "Uptrend")}${chip("Transition", "Transition")}${chip("Downtrend", "Downtrend")}${chip("held", "Held")}
+    <span class="spacer"></span><input type="search" id="q" placeholder="Find ticker" value="${esc(S.q)}" aria-label="Find ticker"></div>
+  <div class="toolbar" role="group" aria-label="Columns"><span class="label">Columns</span>
+    ${["Trend", "Momentum", "Risk", "Valuation"].map((g) => `<button class="chip" data-cols="${g}" aria-pressed="${S.cols === g}">${g}</button>`).join("")}</div>
+  <div class="panel tablewrap"><table><thead><tr>${cols.map((c) => `<th class="sortable ${c.r ? "r" : ""}" data-k="${c.k}">${esc(c.t)}${c.g ? info(c.g) : ""} <span class="arrow">${key === c.k ? (dir > 0 ? "▲" : "▼") : ""}</span></th>`).join("")}</tr></thead>
+  <tbody>${rows.map((r) => `<tr class="click" data-t="${esc(r.ticker)}">${cols.map((c) => `<td class="${c.r ? "r" : ""}">${c.cell(r)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  view.querySelectorAll("[data-f]").forEach((b) => b.onclick = () => { S.filter = b.dataset.f; render(); });
+  view.querySelectorAll("[data-cols]").forEach((b) => b.onclick = () => { S.cols = b.dataset.cols; store("cols", S.cols); render(); });
+  view.querySelectorAll("th.sortable").forEach((th) => th.onclick = () => {
+    const k = th.dataset.k; const col = cols.find((c) => c.k === k);
+    S.sort = S.sort.key === k ? { key: k, dir: -S.sort.dir } : { key: k, dir: col.asc || k === "ticker" || k === "state" ? 1 : -1 };
+    render();
+  });
+  const q = $("#q"); q.oninput = () => { S.q = q.value; const pos = q.selectionStart; render(); const n = $("#q"); n.focus(); n.setSelectionRange(pos, pos); };
+}
+
+function chartSvg(se, events) {
+  const cut = new Date(Date.parse(se.d[se.d.length - 1]) - S.range * 365.25 * 864e5).toISOString().slice(0, 10);
+  let i0 = se.d.findIndex((d) => d >= cut); if (i0 < 0) i0 = 0;
+  const d = se.d.slice(i0); const keys = ["close", "sma50", "sma200", "ema200", "sma10m"];
+  const data = Object.fromEntries(keys.map((k) => [k, se[k].slice(i0)]));
+  const all = keys.flatMap((k) => data[k]).filter(isNum);
+  const lo = Math.min(...all), hi = Math.max(...all);
+  const W = 1000, H = 340, L = 8, R = 56, T = 12, B = 26;
+  const t0 = Date.parse(d[0]), t1 = Date.parse(d[d.length - 1]);
+  const x = (s) => L + (W - L - R) * (Date.parse(s) - t0) / Math.max(1, t1 - t0);
+  const pad = (hi - lo) * 0.06 || 1; const y0 = lo - pad, y1 = hi + pad;
+  const y = (v) => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
+  const path = (k, step = false) => { let s = "", on = false, prev = null;
+    data[k].forEach((v, i) => { if (!isNum(v)) { on = false; return; }
+      const X = x(d[i]).toFixed(1), Y = y(v).toFixed(1);
+      if (!on) { s += `M${X},${Y}`; on = true; } else if (step) { s += `H${X}V${Y}`; } else s += `L${X},${Y}`; prev = v; });
+    return s; };
+  const nice = (span) => { const raw = span / 5, p = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 2.5, 5, 10].map((m) => m * p).find((m) => m >= raw); };
+  const step = nice(y1 - y0); const ticks = []; for (let v = Math.ceil(y0 / step) * step; v <= y1; v += step) ticks.push(v);
+  const years = []; for (let yy = new Date(t0).getUTCFullYear() + 1; yy <= new Date(t1).getUTCFullYear(); yy++) years.push(yy);
+  const yearEvery = Math.ceil(years.length / 10);
+  const evs = events.filter((e) => e.date >= d[0] && e.kind !== "state");
+  const near = (date) => { const t = Date.parse(date); let best = 0; d.forEach((dd, i) => { if (Math.abs(Date.parse(dd) - t) < Math.abs(Date.parse(d[best]) - t)) best = i; }); return data.close[best]; };
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Weekly price with moving averages">
+    ${ticks.map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="var(--line)" stroke-width="1"/><text x="${W - R + 6}" y="${(y(v) + 4).toFixed(1)}">${v >= 1000 ? v.toFixed(0) : +v.toFixed(2)}</text>`).join("")}
+    ${years.filter((_, i) => i % yearEvery === 0).map((yy) => { const X = x(`${yy}-01-01`); return `<line x1="${X.toFixed(1)}" x2="${X.toFixed(1)}" y1="${T}" y2="${H - B}" stroke="var(--line)" stroke-dasharray="2 4"/><text x="${(X + 4).toFixed(1)}" y="${H - 8}">${yy}</text>`; }).join("")}
+    <path d="${path("sma10m", true)}" fill="none" stroke="var(--c-10m)" stroke-width="1.6" stroke-dasharray="5 3"/>
+    <path d="${path("ema200")}" fill="none" stroke="var(--c-ema)" stroke-width="1.3"/>
+    <path d="${path("sma200")}" fill="none" stroke="var(--c-200)" stroke-width="1.8"/>
+    <path d="${path("sma50")}" fill="none" stroke="var(--c-50)" stroke-width="1.3"/>
+    <path d="${path("close")}" fill="none" stroke="var(--c-close)" stroke-width="1.8"/>
+    ${evs.map((e) => { const X = x(e.date), v = near(e.date); if (!isNum(v)) return ""; const Y = y(v);
+      return e.kind === "exit"
+        ? `<path d="M${(X - 5).toFixed(1)},${(Y - 14).toFixed(1)} l10,0 l-5,8 z" fill="var(--down)"><title>${esc(e.code)} ${esc(e.date)}: ${esc(e.label)}</title></path>`
+        : `<path d="M${(X - 5).toFixed(1)},${(Y + 14).toFixed(1)} l10,0 l-5,-8 z" fill="var(--up)"><title>${esc(e.code)} ${esc(e.date)}: ${esc(e.label)}</title></path>`; }).join("")}
+    <circle cx="${x(d[d.length - 1]).toFixed(1)}" cy="${y(data.close[data.close.length - 1]).toFixed(1)}" r="3.5" fill="var(--c-close)"/>
+  </svg>`;
+}
+
+async function viewTicker(t, err) {
+  const r = S.ov.tickers.find((x) => x.ticker === t);
+  if (!r) { view.innerHTML = `<div class="panel pad">${esc(t)} is not on the watchlist or in your holdings. Add it to <code>watchlist</code> in config.yaml, then refresh.</div>`; return; }
+  if (!S.series[t]) {
+    view.innerHTML = `<div class="empty">Loading ${esc(t)}…</div>`;
+    try { S.series[t] = await readJson(`data/series/${t}.json`); }
+    catch (e) { view.innerHTML = `<div class="panel pad neg">Could not read the chart data for ${esc(t)}: ${esc(e.message)}. Try Refresh.</div>`; return; }
+    if (route().ticker !== t) return;
+  }
+  const evs = S.ov.journal.filter((e) => e.ticker === t);
+  const hold = S.ov.holdings.find((h) => h.ticker === t);
+  const bt = (S.ov.backtest?.per_ticker || []).filter((p) => p.ticker === t);
+  const stat = (label, html, g) => `<div><span class="label">${label}${g ? info(g) : ""}</span><span>${html}</span></div>`;
+  const val = [r.pe != null && stat("P/E · forward", `${fmt(r.pe, 1)} <span class="muted">·</span> ${fmt(r.pe_fwd, 1)}`, "pe"),
+    isNum(r.pe_pos) && stat("P/E in own range", rangeCell(r), "pe_pos"),
+    r.div_yield != null && stat("Dividend yield", fmt(r.div_yield, 2, false, "%"), "div_yield")].filter(Boolean).join("");
+  view.innerHTML = `${err}
+  <div class="section-head"><a href="#overview" class="sub">← Overview</a></div>
+  <div class="section-head"><h1>${esc(t)}</h1>${pill(r.state)}${r.held ? '<span class="held">Held</span>' : ""}
+    <span class="big">${fmt(r.close, 2)}</span>${pct(r.chg_1d, 2)}<span class="sub">on ${esc(dateFmt(r.last_date))}</span></div>
+  <div class="panel stats">
+    ${stat("vs 200-day average", pct(r.pct_sma200), "pct_sma200")}${stat("vs 200-day EMA", pct(r.pct_ema200), "pct_ema200")}
+    ${stat("200-day slope (20 days)", pct(r.sma200_slope, 2), "sma200_slope")}
+    ${stat("50-day vs 200-day", r.golden == null ? "–" : r.golden ? '<span class="pos">50 above 200</span>' : '<span class="neg">50 below 200</span>', "golden")}
+    ${stat("Last month vs 10-month line", r.above_sma10m == null ? "–" : r.above_sma10m ? '<span class="pos">Closed above</span>' : '<span class="neg">Closed below</span>', "sma10m")}
+    ${stat("Stretch", stretchCell(r.stretch), "stretch")}
+    ${stat("12-1 month momentum", `${pct(r.mom_12_1)} <span class="muted num">#${r.mom_rank ?? "–"}</span>`, "mom_12_1")}
+    ${stat("12 months vs SPY", pct(r.rs_12m), "rs_12m")}${stat("6 months vs SPY", pct(r.rs_6m), "rs_12m")}
+    ${r.sector ? stat(`12 months vs ${esc(r.sector)}`, pct(r.rs_sector_12m), "rs_sector") + stat(`6 months vs ${esc(r.sector)}`, pct(r.rs_sector_6m), "rs_sector") : ""}
+    ${stat("From 52-week high", pct(r.dd_52w), "dd_52w")}${stat("From all-time high", pct(r.dd_ath), "dd_ath")}
+    ${stat("Worst drop, 3 years", pct(r.max_dd_3y), "max_dd_3y")}${stat("Volatility, 1 year", fmt(r.vol_1y, 0, false, "%"), "vol_1y")}
+    ${stat("Weekly RSI", fmt(r.rsi_w, 0), "rsi_w")}${val}
+    ${stat("Next earnings", r.earnings ? `<span class="num">${esc(r.earnings)}</span>` : "–", "earnings")}
+  </div>
+  <section class="panel chart">
+    <div class="legend">
+      <span><i style="background:var(--c-close)"></i>Weekly close</span><span><i style="background:var(--c-50)"></i>50-day</span>
+      <span><i style="background:var(--c-200)"></i>200-day</span><span><i style="background:var(--c-ema)"></i>200-day EMA</span>
+      <span><i style="background:var(--c-10m)"></i>10-month (monthly)</span><span><span class="pos">▲</span> entry signal</span><span><span class="neg">▼</span> exit warning</span>
+      <span class="spacer"></span>
+      <span class="toolbar">${[1, 3, 5, 10].map((n) => `<button class="chip" data-range="${n}" aria-pressed="${S.range === n}">${n}y</button>`).join("")}</span>
+    </div>
+    <div style="padding:6px 8px 8px">${chartSvg(S.series[t], evs)}</div>
+  </section>
+  ${hold ? `<section class="section"><h2>Your position</h2><div class="panel">${holdingCards([hold])}</div></section>` : ""}
+  <section class="section"><div class="section-head"><h2>Signals for ${esc(t)}</h2><span class="sub">Since the journal start, with results against ${esc(S.ov.benchmark)} over the same time</span></div>
+    <div class="panel tablewrap">${journalTable(evs.slice(0, 100))}</div></section>
+  ${bt.length ? `<section class="section"><div class="section-head"><h2>Backtest on ${esc(t)}</h2><span class="sub">Since ${esc(S.ov.backtest.data_start.slice(0, 4))}, each rule with its exit; cash earns 0%</span></div>
+    <div class="panel tablewrap">${btTable(bt)}</div></section>` : ""}`;
+  view.querySelectorAll("[data-range]").forEach((b) => b.onclick = () => { S.range = +b.dataset.range; render(); });
+}
+
+function journalTable(list) {
+  if (!list.length) return `<div class="empty">No signals yet.</div>`;
+  const hz = ["1m", "3m", "6m", "12m"];
+  const cell = (e, h) => isNum(e["ret_" + h]) ? `${pct(e["ret_" + h])}<br><span class="muted num" style="font-size:11.5px">SPY ${isNum(e["spy_" + h]) ? (e["spy_" + h] > 0 ? "+" : "") + e["spy_" + h].toFixed(1) + "%" : "–"}</span>` : '<span class="muted">pending</span>';
+  return `<table><thead><tr><th>Date</th><th>Ticker</th><th>Signal</th><th class="r">Price</th>${hz.map((h) => `<th class="r">After ${h}</th>`).join("")}<th class="r">Since</th></tr></thead>
+    <tbody>${list.map((e) => `<tr><td class="num">${esc(e.date)}</td><td>${tickerLink(e.ticker)}</td>
+      <td>${codeTag(e)} <span class="muted">${esc(e.kind === "state" ? e.code : e.label)}</span></td><td class="r">${fmt(e.price, 2)}</td>
+      ${hz.map((h) => `<td class="r">${cell(e, h)}</td>`).join("")}
+      <td class="r">${pct(e.ret_now)}<br><span class="muted num" style="font-size:11.5px">SPY ${isNum(e.spy_now) ? (e.spy_now > 0 ? "+" : "") + e.spy_now.toFixed(1) + "%" : "–"}</span></td></tr>`).join("")}</tbody></table>`;
+}
+
+function viewJournal(err) {
+  const ov = S.ov;
+  const defs = ov.signal_defs;
+  let list = ov.journal;
+  if (S.jFilter !== "all") list = list.filter((e) => S.jFilter === "entry" || S.jFilter === "exit" || S.jFilter === "state" ? e.kind === S.jFilter : e.code === S.jFilter);
+  if (S.jQ) list = list.filter((e) => e.ticker.includes(S.jQ.toUpperCase()));
+  const summary = Object.keys(defs.entry).map((code) => {
+    const ev = ov.journal.filter((e) => e.code === code);
+    const avg = (h) => { const xs = ev.filter((e) => isNum(e["ret_" + h]) && isNum(e["spy_" + h])); if (!xs.length) return null;
+      return { n: xs.length, ret: xs.reduce((s, e) => s + e["ret_" + h], 0) / xs.length, ex: xs.reduce((s, e) => s + e["ret_" + h] - e["spy_" + h], 0) / xs.length,
+               beat: 100 * xs.filter((e) => e["ret_" + h] > e["spy_" + h]).length / xs.length }; };
+    return { code, label: defs.entry[code], n: ev.length, h: ["3m", "6m", "12m"].map((h) => [h, avg(h)]) };
+  });
+  const chip = (f, label) => `<button class="chip" data-f="${f}" aria-pressed="${S.jFilter === f}">${label}</button>`;
+  view.innerHTML = `${err}
+  <div class="section-head"><h1>Journal</h1><span class="sub">Every signal since ${esc(ov.journal.length ? ov.journal[ov.journal.length - 1].date : "")}, recorded from price history. Returns run from the signal day's close.</span></div>
+  <section class="section"><h2>How the entry signals have done so far</h2>
+    <div class="panel tablewrap"><table><thead><tr><th>Signal</th><th class="r">Count</th>${["3m", "6m", "12m"].map((h) => `<th class="r">Avg after ${h}</th><th class="r">vs SPY</th><th class="r">Beat SPY</th>`).join("")}</tr></thead>
+    <tbody>${summary.map((s) => `<tr><td class="wrap"><span class="code entry">${s.code}</span>${info(s.code)} ${esc(s.label)}</td><td class="r num">${s.n}</td>
+      ${s.h.map(([h, a]) => a ? `<td class="r">${pct(a.ret)}</td><td class="r">${pct(a.ex)}</td><td class="r">${fmt(a.beat, 0, false, "%")} <span class="muted num">n=${a.n}</span></td>` : `<td class="r muted">–</td><td class="r muted">–</td><td class="r muted">–</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+    <p class="sub">A small sample from a short period; the backtest has the longer view.</p></section>
+  <section class="section">
+    <div class="toolbar">${chip("all", "All")}${chip("entry", "Entries")}${Object.keys(defs.entry).map((c) => chip(c, c)).join("")}${chip("exit", "Exit warnings")}${chip("state", "Trend changes")}
+      <span class="spacer"></span><input type="search" id="jq" placeholder="Find ticker" value="${esc(S.jQ)}" aria-label="Find ticker"></div>
+    <div class="panel tablewrap">${journalTable(list.slice(0, S.jLimit))}</div>
+    ${list.length > S.jLimit ? `<div><button class="btn" id="more">Show ${Math.min(200, list.length - S.jLimit)} more of ${list.length - S.jLimit}</button></div>` : ""}
+  </section>`;
+  view.querySelectorAll(".chip").forEach((b) => b.onclick = () => { S.jFilter = b.dataset.f; S.jLimit = 200; render(); });
+  const q = $("#jq"); q.oninput = () => { S.jQ = q.value; const pos = q.selectionStart; render(); const n = $("#jq"); n.focus(); n.setSelectionRange(pos, pos); };
+  const more = $("#more"); if (more) more.onclick = () => { S.jLimit += 200; render(); };
+}
+
+function btTable(rows) {
+  const name = (c) => c === "BH" ? "Buy and hold" : c;
+  return `<table><thead><tr><th>Strategy</th><th class="r">Return / year</th><th class="r">Worst drop</th><th class="r">Sharpe</th><th class="r">Time invested</th><th class="r">Trades</th><th class="r">Winning trades</th></tr></thead>
+    <tbody>${rows.map((p) => `<tr><td>${p.strategy === "BH" ? "<strong>Buy and hold</strong>" : `<span class="code entry">${esc(p.strategy)}</span>${info(p.strategy)} <span class="muted">${esc(S.ov.backtest.signals[p.strategy] || "")}</span>`}</td>
+      <td class="r">${pct(p.cagr)}</td><td class="r">${pct(p.max_dd, 0)}</td><td class="r">${fmt(p.sharpe, 2)}</td><td class="r">${fmt(p.time_in_market, 0, false, "%")}</td>
+      <td class="r">${p.strategy === "BH" ? "–" : fmt(p.trades, 0)}</td><td class="r">${p.strategy === "BH" ? "–" : fmt(p.win_rate, 0, false, "%")}</td></tr>`).join("")}</tbody></table>`;
+}
+
+function viewBacktest(err) {
+  const bt = S.ov.backtest;
+  if (!bt) { view.innerHTML = `${err}<div class="panel notice"><h1>No backtest yet</h1><p>Run it once to see how the signals did since ${esc("2000")}.</p><div><button class="btn primary" id="runbt">Run backtest</button></div></div>`; bindRunBacktest(); return; }
+  const periods = { all: `All (${bt.data_start.slice(0, 4)} to now)`, "in-sample": `Up to ${bt.in_sample_end.slice(0, 4)}`, "out-of-sample": `${+bt.in_sample_end.slice(0, 4) + 1} to now` };
+  const port = bt.portfolio.filter((p) => p.period === S.btPeriod);
+  const es = bt.event_study.filter((p) => p.period === S.btPeriod);
+  const hz = ["3m", "6m", "12m", "24m"];
+  view.innerHTML = `${err}
+  <div class="section-head"><h1>Backtest</h1><span class="sub">${bt.universe.length} ETFs, equal weight. Generated ${esc(dateFmt(bt.generated.slice(0, 10)))}.</span>
+    <span class="spacer"></span><button class="btn" id="runbt">Run again</button></div>
+  <div class="toolbar">${Object.entries(periods).map(([k, v]) => `<button class="chip" data-p="${k}" aria-pressed="${S.btPeriod === k}">${esc(v)}</button>`).join("")}</div>
+  <section class="section"><div class="section-head"><h2>Each rule as a strategy</h2><span class="sub">Buy at the next open after the signal, sell at the next open after its exit rule, 0.1% cost per trade side</span></div>
+    <div class="panel tablewrap">${btTable(port)}</div>
+    <p class="sub">Exits: E1, E3, E4 and E5 sell when a month closes below the 10-month average; E2 sells on a death cross. E4 (relative strength) is not featured in the journal because it was the weakest here; it is kept for comparison.</p></section>
+  <section class="section"><div class="section-head"><h2>What happened after each signal</h2><span class="sub">Average return from the next open, and how often it beat ${esc(S.ov.benchmark)} over the same window</span></div>
+    <div class="panel tablewrap"><table><thead><tr><th>Signal</th><th class="r">Count</th>${hz.map((h) => `<th class="r">After ${h}</th><th class="r">vs SPY</th>`).join("")}</tr></thead>
+    <tbody>${es.map((p) => `<tr><td>${p.signal === "Any day" ? "<strong>Any day</strong> <span class=\"muted\">(baseline)</span>" : `<span class="code entry">${esc(p.signal)}</span>`}</td><td class="r num">${p.n.toLocaleString()}</td>
+      ${hz.map((h) => `<td class="r">${pct(p["avg_" + h])}</td><td class="r">${p.signal === "Any day" ? '<span class="muted">–</span>' : pct(p["vs_spy_" + h])}</td>`).join("")}</tr>`).join("")}</tbody></table></div></section>
+  <section class="panel pad"><h3>Read with care</h3><ul class="sub" style="margin:6px 0 0;padding-left:18px">${bt.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></section>`;
+  view.querySelectorAll("[data-p]").forEach((b) => b.onclick = () => { S.btPeriod = b.dataset.p; render(); });
+  bindRunBacktest();
+}
+function bindRunBacktest() {
+  const b = $("#runbt"); if (!b) return;
+  b.onclick = async () => {
+    if (S.busy) return; S.busy = true; b.disabled = true; b.innerHTML = '<span class="spin"></span>Running';
+    const res = await runPython(["backtest"], (l) => { const m = describeProgress(l); if (m) setStatus(m); });
+    S.busy = false;
+    if (res.code !== 0) { S.lastError = (res.err || res.out).trim().split("\n").slice(-25).join("\n"); setStatus("Backtest failed: see Setup", true); render(); return; }
+    setStatus("Backtest done, updating the app data"); await refresh({ fetch: false });
+  };
+}
+
+function csvCell(v) { v = String(v ?? ""); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }
+function viewHoldings(err) {
+  if (!S.holdDraft) S.holdDraft = S.ov.holdings.map((h) => ({ ticker: h.ticker, entry_date: h.entry_date, entry_price: h.entry_price ?? "", notes: h.notes || "" }));
+  const d = S.holdDraft;
+  view.innerHTML = `${err}
+  <div class="section-head"><h1>Holdings</h1><span class="sub">What you own. Exit warnings are checked only for these, from the entry date on. Saved to data/holdings.csv on this Mac only.</span></div>
+  <div class="panel tablewrap"><table><thead><tr><th>Ticker</th><th>Bought on</th><th>Price paid</th><th>Notes</th><th></th></tr></thead><tbody>
+    ${d.map((h, i) => `<tr>
+      <td><input type="text" id="h-t-${i}" value="${esc(h.ticker)}" size="7" aria-label="Ticker" style="text-transform:uppercase"></td>
+      <td><input type="date" id="h-d-${i}" value="${esc(h.entry_date)}" aria-label="Bought on"></td>
+      <td><input type="number" id="h-p-${i}" value="${esc(h.entry_price)}" step="0.01" min="0" placeholder="close that day" aria-label="Price paid" style="width:140px"></td>
+      <td><input type="text" id="h-n-${i}" value="${esc(h.notes)}" aria-label="Notes" style="width:100%;min-width:160px"></td>
+      <td><button class="btn small" data-del="${i}">Delete ${esc(h.ticker)}</button></td></tr>`).join("") || `<tr><td colspan="5" class="empty">No holdings yet. Add the first one below.</td></tr>`}
+  </tbody></table></div>
+  <div class="toolbar"><button class="btn" id="add">Add holding</button><span class="spacer"></span><span class="sub" id="hmsg"></span><button class="btn primary" id="save">Save and update</button></div>
+  <p class="sub">Delete removes a holding straight away. New rows and edits are kept after you press Save and update. Leave the price empty to use that day's closing price. A ticker that is not on the watchlist is still tracked once it's saved here.</p>
+  ${S.ov.holdings.length ? `<section class="section"><h2>Current status</h2><div class="panel">${holdingCards(S.ov.holdings)}</div></section>` : ""}`;
+  const pull = () => d.forEach((h, i) => { h.ticker = $(`#h-t-${i}`).value.trim().toUpperCase(); h.entry_date = $(`#h-d-${i}`).value; h.entry_price = $(`#h-p-${i}`).value; h.notes = $(`#h-n-${i}`).value; });
+  $("#add").onclick = () => { pull(); d.push({ ticker: "", entry_date: new Date().toISOString().slice(0, 10), entry_price: "", notes: "" }); render(); $(`#h-t-${d.length - 1}`)?.focus(); };
+  const msg = (text, cls = "sub") => { const m = $("#hmsg"); if (m) { m.textContent = text; m.className = cls; } };
+  const save = async (done) => {
+    const bad = d.find((h) => !/^[A-Z0-9.^=-]{1,12}$/.test(h.ticker) || !/^\d{4}-\d{2}-\d{2}$/.test(h.entry_date));
+    if (bad) { msg(`Check the row for "${bad.ticker || "empty ticker"}": it needs a ticker and a date.`, "sub neg"); return; }
+    const csv = ["ticker,entry_date,entry_price,notes", ...d.map((h) => [h.ticker, h.entry_date, h.entry_price, h.notes].map(csvCell).join(","))].join("\n") + "\n";
+    try { await S.desktop.fs.writeFile(`${S.root}/data/holdings.csv`, csv, "utf8"); }
+    catch (e) { msg(`Could not save: ${e.message}`, "sub neg"); return; }
+    const newTicker = d.some((h) => !S.ov.tickers.find((t) => t.ticker === h.ticker));
+    S.holdDraft = null;
+    setStatus(`${done} Updating…`);
+    if (S.busy) {  // a refresh is already running: wait for it, then update again so the change shows
+      while (S.busy) await new Promise((r) => setTimeout(r, 300));
+    }
+    await refresh({ fetch: newTicker });
+  };
+  // Delete saves at once: the button names what it deletes
+  view.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
+    pull();
+    const [gone] = d.splice(+b.dataset.del, 1);
+    render();
+    if (gone?.ticker && S.ov.holdings.some((h) => h.ticker === gone.ticker)) await save(`Deleted ${gone.ticker}.`);
+  });
+  $("#save").onclick = () => { pull(); save("Saved."); };
+}
+
+function viewGuide(err) {
+  const groups = {};
+  Object.entries(GUIDE).forEach(([k, g]) => (groups[g.group] ||= []).push([k, g]));
+  const intro = {
+    Trend: "Is the long-term trend up, and how far is the price from it?",
+    Momentum: "Has it been stronger or weaker than the market and its sector?",
+    Risk: "How deep are its falls, and how much does it usually swing?",
+    Valuation: "How much is paid for its profits? Stocks only; Yahoo data has gaps.",
+    Market: "The backdrop on the Today page.",
+    "Entry signals": "Candidates, not instructions. In the backtest none beat buying on a random day; the value is mostly in the exits.",
+    "Exit warnings": "Checked only for your holdings, from the day you bought.",
+  };
+  view.innerHTML = `${err}
+  <div class="section-head"><h1>Guide</h1><span class="sub">What every number in the app means and how to read it. The same text opens from each <span class="info" aria-hidden="true">i</span>.</span></div>
+  <section class="panel pad" style="display:grid;gap:6px">
+    <h2>How to use it</h2>
+    <p class="sub" style="max-width:80ch">Start with the trend state and the 10-month line: they say whether the long-term trend is intact. Momentum and relative strength say whether a ticker is leading or lagging. Risk says what holding it feels like. For what you own, watch the exit warnings on the Today page. The tracker shows rules and statistics; buying and selling decisions stay yours, and none of this is investment advice.</p>
+  </section>
+  ${Object.entries(groups).map(([name, items]) => `<section class="section"><div class="section-head"><h2>${esc(name)}</h2><span class="sub">${esc(intro[name] || "")}</span></div>
+    <div class="panel">${items.map(([k, g]) => { const bt = g.signal ? btLine(k) : "";
+      return `<div class="gitem" id="g-${k}"><h3>${esc(g.title)}</h3><div style="display:grid;gap:4px"><p>${esc(g.what)}</p><p class="read">${esc(g.read)}</p>${bt ? `<p class="read num" style="font-size:12.5px">${esc(bt)}</p>` : ""}</div></div>`; }).join("")}</div></section>`).join("")}`;
+}
+
+function viewSetup(err) {
+  view.innerHTML = `
+  <div class="section-head"><h1>Setup</h1></div>
+  ${S.lastError ? `<section class="panel pad" style="display:grid;gap:8px;border-color:var(--down)"><h2 class="neg">Last error</h2><div class="errbox">${esc(S.lastError)}</div>
+    <p class="sub">If it mentions a missing module or python, run <code>uv pip install --python .venv/bin/python -r requirements.txt</code> in the project folder.</p></section>` : ""}
+  <section class="panel pad" style="display:grid;gap:10px">
+    <h2>Project folder</h2>
+    <p class="sub">The folder with run.py, config.yaml and the .venv. The app runs <code>.venv/bin/python run.py refresh</code> there and reads data/overview.json.</p>
+    <div class="toolbar"><input type="text" id="root" value="${esc(load("rootPath") || DEFAULT_ROOT)}" style="flex:1;min-width:240px" aria-label="Project folder">
+      <button class="btn" id="saveRoot">Use this folder</button><button class="btn" id="reveal">Show in Finder</button></div>
+    <span class="sub" id="rmsg"></span>
+  </section>
+  <section class="panel pad" style="display:grid;gap:8px">
+    <h2>Watchlist and rules</h2>
+    <p class="sub">Tickers and every parameter (averages, thresholds, drawdown limit) live in config.yaml. Edit it, then press Refresh.</p>
+    <div><button class="btn" id="openCfg">Open config.yaml</button></div>
+  </section>
+  <section class="panel pad" style="display:grid;gap:6px">
+    <h2>What the numbers mean</h2>
+    <p class="sub">Every indicator and signal is explained in the <a href="#guide">Guide</a>, and behind each <span class="info" aria-hidden="true">i</span> next to a column or number.</p>
+  </section>`;
+  $("#saveRoot").onclick = async () => {
+    const v = $("#root").value.trim(); const full = await expandRoot(v);
+    if (!(await S.desktop.fs.exists(`${full}/run.py`))) { $("#rmsg").textContent = "No run.py in that folder."; $("#rmsg").className = "sub neg"; return; }
+    store("rootPath", v); S.root = full; $("#rmsg").textContent = "Saved."; $("#rmsg").className = "sub pos"; await start();
+  };
+  $("#reveal").onclick = () => S.desktop.shell.showItemInFolder(`${S.root}/config.yaml`).catch((e) => setStatus(e.message, true));
+  $("#openCfg").onclick = () => S.desktop.shell.openPath(`${S.root}/config.yaml`).catch((e) => setStatus(e.message, true));
+}
+
+// ---------------------------------------------------------------- boot
+function notice(html) { $("#tabs").hidden = true; refreshBtn.hidden = true; view.innerHTML = `<div class="panel notice">${html}</div>`; }
+
+async function start() {
+  S.root = await expandRoot(load("rootPath") || DEFAULT_ROOT);
+  if (!(await S.desktop.fs.exists(`${S.root}/run.py`))) {
+    notice(`<h1>Where is the project?</h1><p>Couldn't find run.py in ${esc(S.root)}. Enter the folder of the stock tracker project.</p>
+      <div class="toolbar"><input type="text" id="root" value="${esc(load("rootPath") || DEFAULT_ROOT)}" style="flex:1" aria-label="Project folder"><button class="btn primary" id="saveRoot">Use this folder</button></div><span class="sub" id="rmsg"></span>`);
+    $("#saveRoot").onclick = async () => { const v = $("#root").value.trim(); if (await S.desktop.fs.exists(`${await expandRoot(v)}/run.py`)) { store("rootPath", v); start(); } else { $("#rmsg").textContent = "No run.py there either."; } };
+    return;
+  }
+  $("#tabs").hidden = false; refreshBtn.hidden = false;
+  const have = await loadOverview();
+  if (have) render();
+  else notice(`<h1>First run</h1><p>Downloading prices and computing everything for the first time. This takes about half a minute.</p>`);
+  if (!have || isStale()) {
+    $("#tabs").hidden = false; refreshBtn.hidden = false;
+    const ok = await refresh({ fetch: true });
+    if (!ok && !S.ov) {
+      notice(`<h1>Refresh failed</h1><div class="errbox">${esc(S.lastError)}</div>
+        <p>Check that the project's Python environment exists: run <code>uv venv --python 3.12 .venv</code> and <code>uv pip install --python .venv/bin/python -r requirements.txt</code> in the project folder.</p>
+        <div><button class="btn primary" id="again">Try again</button></div>`);
+      $("#again").onclick = start;
+    }
+  } else {
+    setStatus(`Up to date · updated ${new Date(S.ov.generated_at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}`);
+  }
+}
+
+async function boot() {
+  const desktop = window.claude?.use ? await window.claude.use("desktop") : null;
+  if (!desktop?.fs) {
+    const state = await desktop?.install?.state().catch(() => "unavailable");
+    const can = state === "available" || (state === "installed" && desktop.install.open);
+    notice(`<h1>Stock Tracker</h1>
+      <p>A long-term view of your watchlist: the trend state of every ticker against its 200-day and 10-month averages, momentum, drawdowns, entry signals and exit warnings for what you hold, the journal of past signals, and the backtest.</p>
+      <p>It reads and updates the project on your Mac, so it runs only as a desktop app. ${can ? "" : "Install it from the Claude desktop app, then open it from your apps."}</p>
+      ${can ? `<div><button class="btn primary" id="inst">${state === "installed" ? "Open app" : "Install as app"}</button></div>` : ""}`);
+    const b = $("#inst");
+    if (b) b.onclick = () => desktop.install[state === "installed" ? "open" : "request"]().catch((e) => setStatus(e.message, true));
+    return;
+  }
+  S.desktop = desktop;
+  document.documentElement.classList.add("desk");
+  desktop.app.dock.setIcon(drawIcon()).catch(() => {});
+  // always the same options, so the window is not rebuilt on every load
+  desktop.window.setOptions({ titleBarStyle: "hiddenInset", dragHeight: 28, width: 1280, height: 820, minWidth: 760, minHeight: 520 })
+    .catch(() => {});
+  refreshBtn.onclick = () => refresh({ fetch: true });
+  const perm = await desktop.permissions.state("full-access").catch(() => "unavailable");
+  if (perm === "granted") return start();
+  if (perm === "prompt") {
+    notice(`<h1>Allow access to the project folder</h1>
+      <p>The app reads the tracker's data from your Mac and runs its Python script to update prices. macOS will ask once.</p>
+      <div><button class="btn primary" id="allow">Allow access</button></div>`);
+    $("#allow").onclick = async () => {
+      const r = await desktop.permissions.request(["full-access"]).catch(() => ({}));
+      if (r["full-access"] === "granted") start(); else boot();
+    };
+    return;
+  }
+  if (perm === "denied") {
+    notice(`<h1>Access is turned off</h1><p>The app needs access to the project folder to read data and run the update.</p><div><button class="btn primary" id="mng">Open permissions</button></div>`);
+    $("#mng").onclick = () => desktop.permissions.manage().then(boot).catch(() => {});
+    return;
+  }
+  notice(`<h1>Access isn't available</h1><p>This window can't get access to files right now. If you switched organization in the Claude app, switch back and reopen the app.</p><div><button class="btn" id="retry">Try again</button></div>`);
+  $("#retry").onclick = boot;
+}
+
+window.addEventListener("hashchange", render);
+view.addEventListener("click", (e) => {
+  const tr = e.target.closest("tr.click");
+  if (tr && !e.target.closest("a, button, input")) location.hash = "t-" + tr.dataset.t;
+});
+boot();
+</script>

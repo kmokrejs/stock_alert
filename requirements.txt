@@ -1,6 +1,6 @@
-yfinance
-pandas
-numpy
-ta
-python-dotenv
-datetime
+yfinance==1.8.0
+pandas==3.1.2
+numpy==2.5.5
+pyyaml==6.0.4
+pyarrow==26.0.1
+pytest==9.2.0
